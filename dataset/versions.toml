@@ -1,0 +1,11 @@
+spec_version = "0.1.0"
+
+[[versions]]
+lance_version = 1
+dataset_version = "0.1.0"
+date = "2026-06-14"
+summary = "Initial skeleton. 19-ch 10-20 multitaper spectrogram, 1280 s non-overlapping windows, float16 normalized dB."
+changes = [
+  "create dataset.lance with base + EEG + label schema",
+  "label column is float32 NaN-coded multilabel (48 I0002 findings, names TBD)",
+]

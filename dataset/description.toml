@@ -1,0 +1,43 @@
+spec_version = "0.1.0"
+
+[overview]
+title    = "HEEDB I0002 CLEF-style multitaper spectrogram"
+abstract = """
+Per-segment normalized multitaper dB spectrograms of 19-channel 10-20 EEG recordings
+from the HEEDB / BDSP I0002 site. Each row is one 1280 s non-overlapping window
+processed exactly per CLEF (NeurIPS 2026) Appendix C: 200 Hz resample, 0.1-75 Hz
+bandpass, 60 Hz notch harmonics, multitaper STFT (4 s window, 0.625 s hop, DPSS NW=2,
+K=3 tapers), dB conversion, linear clip to [-1, 1] via /40. The stored `data` column
+is the spectrogram array (19 x 128 x 2048 float16), not the raw signal.
+"""
+
+[collection]
+source           = "BDSP HEEDB site I0002 (Boston-area academic EEG repository)"
+modality         = "EEG"
+recording_setup  = "Clinical 10-20, 256 Hz acquisition (resampled to 200 Hz here)"
+de_identification = "BDSP shifts/strips per site policy; see HEEDB documentation"
+
+[processing]
+spec_doc = "HEEDB_preprocessing_spec.md v1.0 (this repo)"
+notes = [
+  "No ICA or autoreject (CLEF baseline reproduction)",
+  "Keep EDF native reference; no CAR / linked-mastoid",
+  "Missing channels zeroed and flagged in channel_mask",
+  "Right-pad time axis when an EDF segment is shorter than 1280 s",
+  "Tail residual segment of an EDF is right-padded and kept (spec O2 default)",
+]
+
+[intended_use]
+task         = "multilabel report-finding classification + downstream pretraining"
+input_layout = "data = [19 channels, 128 freq bins (0-32 Hz step 0.25), 2048 time frames (1.6 Hz)]"
+training_aug = "Channel random masking (p_PSG=0.3 / p_drop=0.1, 100k step ramp) belongs in the dataloader, not in this offline cache."
+
+[limitations]
+- "Spectrogram is a lossy projection; raw 200 Hz EEG is not stored here."
+- "I0002 labels treat 'not mentioned' as NaN; loss must mask those, not treat them as 0."
+- "Label class names are placeholders until populated from I0002_EEG_reports_findings.csv."
+- "data dtype is float16 (regulated extension of dataset-rules v0.1.0 which prescribes float32)."
+
+[citations]
+clef     = "CLEF: <to fill in once cite key available>, NeurIPS 2026 (under review)"
+heedb    = "Brain Data Science Platform (BDSP) HEEDB release notes"

@@ -1,0 +1,508 @@
+spec_version = "0.1.0"
+profile = "base"
+
+# ============================================================================
+# dataset
+# ============================================================================
+[dataset]
+dataset_id     = "heedb-i0002-clef-spec"
+name           = "HEEDB I0002 CLEF-style multitaper spectrogram"
+modality       = "eeg"
+version        = "0.1.0"
+created_at     = "2026-06-14T00:00:00Z"
+updated_at     = "2026-06-14T00:00:00Z"
+sample_unit    = "window"                  # 1280 s non-overlapping segment
+n_samples      = 0                         # filled by writer
+description    = "Per-segment normalized multitaper dB spectrograms of 19-ch 10-20 EEG, aligned to CLEF (NeurIPS 2026) Appendix C. Source: BDSP/HEEDB I0002 site."
+task_type      = "multilabel"
+n_subjects     = 0                         # filled by writer
+
+# ============================================================================
+# storage
+# ============================================================================
+[storage]
+table_name  = "dataset.lance"
+lance_path  = "dataset.lance"
+path_type   = "relative"
+root_path   = "."
+backend     = "local"
+
+# ============================================================================
+# schema
+# ============================================================================
+[schema]
+primary_key  = "sample_id"
+data_column  = "data"
+label_column = "label"
+
+# --- required base columns ---------------------------------------------------
+[[schema.columns]]
+name = "sample_id"
+type = "string"
+required = true
+nullable = false
+description = "Unique sample identifier: {site}_{subject}_{session}_seg{seg_idx}"
+
+[[schema.columns]]
+name = "subject_id"
+type = "string"
+required = true
+nullable = false
+description = "Subject identifier: {site}_{BDSPPatientID}"
+
+[[schema.columns]]
+name = "modality"
+type = "string"
+required = true
+nullable = false
+description = "Always 'eeg' (data is a derived spectrogram of EEG)"
+allowed_values = ["eeg"]
+
+[[schema.columns]]
+name = "data"
+type = "fixed_size_list<float16>[4980736]"
+required = true
+nullable = false
+description = "Flattened normalized multitaper dB spectrogram. Restore via reshape(shape). dtype=float16 is a regulated extension of dataset-rules v0.1.0 (saves 50% storage; values in [-1,1])."
+shape = ["n_channels", "n_freq", "n_time"]
+unit = "normalized_dB"
+
+[[schema.columns]]
+name = "shape"
+type = "fixed_size_list<int32>[3]"
+required = true
+nullable = false
+description = "Padded shape, always [19, 128, 2048] in this dataset"
+
+[[schema.columns]]
+name = "original_shape"
+type = "fixed_size_list<int32>[3]"
+required = true
+nullable = false
+description = "Pre-padding shape; identical to shape except last dim equals valid time frames"
+
+[[schema.columns]]
+name = "valid_length"
+type = "int64"
+required = true
+nullable = false
+description = "Product of original_shape = 19 * 128 * valid_frames"
+
+[[schema.columns]]
+name = "qc_pass"
+type = "bool"
+required = true
+nullable = false
+description = "True if segment passes QC. Current rule: chan_mask.sum() >= 16 and valid_frames >= 512 (>=320 s of real signal)."
+
+# --- recommended columns -----------------------------------------------------
+[[schema.columns]]
+name = "session_id"
+type = "string"
+required = false
+nullable = false
+description = "BIDS session identifier within the subject"
+
+[[schema.columns]]
+name = "site"
+type = "string"
+required = true
+nullable = false
+description = "HEEDB site code (S0001/I0002/I0003/I0009/...). Custom column beyond dataset-rules core."
+
+[[schema.columns]]
+name = "seg_idx"
+type = "int32"
+required = true
+nullable = false
+description = "0-based segment index within the source EDF"
+
+[[schema.columns]]
+name = "split"
+type = "string"
+required = false
+nullable = false
+description = "Train/val/test split assigned at patient level (80/10/10)"
+allowed_values = ["train", "val", "test"]
+
+[[schema.columns]]
+name = "source_path"
+type = "string"
+required = false
+nullable = false
+description = "Relative path of source EDF inside the HEEDB mount"
+
+# --- EEG-specific columns ----------------------------------------------------
+[[schema.columns]]
+name = "channel_names"
+type = "list<string>"   # always length 19; fixed_size_list<string> panics lance 6.0.1 stats path
+required = true
+nullable = false
+description = "Fixed 10-20 montage names in data channel-axis order (always length 19)"
+
+[[schema.columns]]
+name = "channel_mask"
+type = "fixed_size_list<bool>[19]"
+required = true
+nullable = false
+description = "True = real channel present in source EDF, False = absent (data zeroed)"
+
+[[schema.columns]]
+name = "channel_status"
+type = "list<string>"   # see channel_names note
+required = true
+nullable = false
+description = "One of good/missing per channel, aligned with channel_names (always length 19)"
+
+[[schema.columns]]
+name = "time_mask"
+type = "fixed_size_list<bool>[2048]"
+required = true
+nullable = false
+description = "True = frame inside valid signal, False = right-padded frame"
+
+# --- label column ------------------------------------------------------------
+[[schema.columns]]
+name = "label"
+type = "fixed_size_list<float32>[48]"
+required = false
+nullable = false
+description = "48 I0002 report findings. Semantics: 1.0 positive, 0.0 explicit negative, NaN = not mentioned (mask out of loss). Index matches [[label.classes]] order."
+
+# ============================================================================
+# data (array decoding rules)
+# ============================================================================
+[data]
+array_column          = "data"
+dtype                 = "float16"
+axis_order            = ["channel", "frequency", "time"]
+padding               = true
+padding_value         = 0.0
+shape_column          = "shape"
+original_shape_column = "original_shape"
+valid_length_column   = "valid_length"
+
+# ============================================================================
+# quality_control
+# ============================================================================
+[quality_control]
+qc_column      = "qc_pass"
+qc_pass_values = [true]
+qc_method      = "channel_count>=16 AND valid_frames>=512"
+
+# ============================================================================
+# eeg
+# ============================================================================
+[eeg]
+n_channels         = 19
+sampling_rate      = 200.0           # resampled rate of the underlying EEG (data column stores its multitaper spectrogram)
+sampling_rate_unit = "Hz"
+unit               = "normalized_dB" # stored array is normalized dB, not uV
+reference          = "original"      # EDF native reference, no re-reference
+montage            = "10-20"
+channel_axis       = 0
+time_axis          = 2               # frame axis; frame rate = 1/hop_sec = 1.6 Hz
+channel_layout     = "dataset_level"
+channel_mask_column   = "channel_mask"
+channel_status_column = "channel_status"
+
+[[eeg.channels]]
+index = 0
+name  = "Fp1"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 1
+name  = "Fp2"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 2
+name  = "F3"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 3
+name  = "F4"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 4
+name  = "C3"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 5
+name  = "C4"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 6
+name  = "P3"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 7
+name  = "P4"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 8
+name  = "O1"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 9
+name  = "O2"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 10
+name  = "F7"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 11
+name  = "F8"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 12
+name  = "T3"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 13
+name  = "T4"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 14
+name  = "T5"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 15
+name  = "T6"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 16
+name  = "Fz"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 17
+name  = "Cz"
+type  = "eeg"
+unit  = "uV"
+[[eeg.channels]]
+index = 18
+name  = "Pz"
+type  = "eeg"
+unit  = "uV"
+
+# ============================================================================
+# label (I0002 48 binary report findings)
+# ============================================================================
+[label]
+label_column = "label"
+task_type    = "multilabel"
+num_classes  = 48
+missing_value = "nan"   # NaN entry in `label` means "not mentioned in report" -> mask from loss
+
+# Class names are placeholders until populated from I0002_EEG_reports_findings.csv header.
+# Replace `name` strings post-discovery; keep `id` order stable. All 48 entries listed
+# so num_classes matches; descriptions intentionally identical.
+[[label.classes]]
+id = 0
+name = "LABEL_00"
+description = "TODO: replace with finding name from I0002_EEG_reports_findings.csv"
+[[label.classes]]
+id = 1
+name = "LABEL_01"
+description = "TODO"
+[[label.classes]]
+id = 2
+name = "LABEL_02"
+description = "TODO"
+[[label.classes]]
+id = 3
+name = "LABEL_03"
+description = "TODO"
+[[label.classes]]
+id = 4
+name = "LABEL_04"
+description = "TODO"
+[[label.classes]]
+id = 5
+name = "LABEL_05"
+description = "TODO"
+[[label.classes]]
+id = 6
+name = "LABEL_06"
+description = "TODO"
+[[label.classes]]
+id = 7
+name = "LABEL_07"
+description = "TODO"
+[[label.classes]]
+id = 8
+name = "LABEL_08"
+description = "TODO"
+[[label.classes]]
+id = 9
+name = "LABEL_09"
+description = "TODO"
+[[label.classes]]
+id = 10
+name = "LABEL_10"
+description = "TODO"
+[[label.classes]]
+id = 11
+name = "LABEL_11"
+description = "TODO"
+[[label.classes]]
+id = 12
+name = "LABEL_12"
+description = "TODO"
+[[label.classes]]
+id = 13
+name = "LABEL_13"
+description = "TODO"
+[[label.classes]]
+id = 14
+name = "LABEL_14"
+description = "TODO"
+[[label.classes]]
+id = 15
+name = "LABEL_15"
+description = "TODO"
+[[label.classes]]
+id = 16
+name = "LABEL_16"
+description = "TODO"
+[[label.classes]]
+id = 17
+name = "LABEL_17"
+description = "TODO"
+[[label.classes]]
+id = 18
+name = "LABEL_18"
+description = "TODO"
+[[label.classes]]
+id = 19
+name = "LABEL_19"
+description = "TODO"
+[[label.classes]]
+id = 20
+name = "LABEL_20"
+description = "TODO"
+[[label.classes]]
+id = 21
+name = "LABEL_21"
+description = "TODO"
+[[label.classes]]
+id = 22
+name = "LABEL_22"
+description = "TODO"
+[[label.classes]]
+id = 23
+name = "LABEL_23"
+description = "TODO"
+[[label.classes]]
+id = 24
+name = "LABEL_24"
+description = "TODO"
+[[label.classes]]
+id = 25
+name = "LABEL_25"
+description = "TODO"
+[[label.classes]]
+id = 26
+name = "LABEL_26"
+description = "TODO"
+[[label.classes]]
+id = 27
+name = "LABEL_27"
+description = "TODO"
+[[label.classes]]
+id = 28
+name = "LABEL_28"
+description = "TODO"
+[[label.classes]]
+id = 29
+name = "LABEL_29"
+description = "TODO"
+[[label.classes]]
+id = 30
+name = "LABEL_30"
+description = "TODO"
+[[label.classes]]
+id = 31
+name = "LABEL_31"
+description = "TODO"
+[[label.classes]]
+id = 32
+name = "LABEL_32"
+description = "TODO"
+[[label.classes]]
+id = 33
+name = "LABEL_33"
+description = "TODO"
+[[label.classes]]
+id = 34
+name = "LABEL_34"
+description = "TODO"
+[[label.classes]]
+id = 35
+name = "LABEL_35"
+description = "TODO"
+[[label.classes]]
+id = 36
+name = "LABEL_36"
+description = "TODO"
+[[label.classes]]
+id = 37
+name = "LABEL_37"
+description = "TODO"
+[[label.classes]]
+id = 38
+name = "LABEL_38"
+description = "TODO"
+[[label.classes]]
+id = 39
+name = "LABEL_39"
+description = "TODO"
+[[label.classes]]
+id = 40
+name = "LABEL_40"
+description = "TODO"
+[[label.classes]]
+id = 41
+name = "LABEL_41"
+description = "TODO"
+[[label.classes]]
+id = 42
+name = "LABEL_42"
+description = "TODO"
+[[label.classes]]
+id = 43
+name = "LABEL_43"
+description = "TODO"
+[[label.classes]]
+id = 44
+name = "LABEL_44"
+description = "TODO"
+[[label.classes]]
+id = 45
+name = "LABEL_45"
+description = "TODO"
+[[label.classes]]
+id = 46
+name = "LABEL_46"
+description = "TODO"
+[[label.classes]]
+id = 47
+name = "LABEL_47"
+description = "TODO"
